@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Харшийн сүлд модны наадам</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, -apple-system, sans-serif; }
+  #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+           background: linear-gradient(160deg, #8e1212, #2b0505); color: #fff; text-align: center; padding: 24px; z-index: 10; }
+  #start h1 { font-size: 22px; margin: 0 0 10px; }
+  #start p { font-size: 15px; opacity: .9; margin: 0 0 26px; line-height: 1.5; }
+  #start button { font-size: 18px; font-weight: 700; padding: 14px 30px; border: 0; border-radius: 30px; background: #ffd34d; color: #5a1010; }
+  #hint { position: fixed; left: 0; right: 0; bottom: 28px; text-align: center; color: #fff; font-size: 15px; z-index: 5;
+          text-shadow: 0 1px 4px #000; pointer-events: none; }
+  #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center;
+           background: rgba(0,0,0,.85); color: #fff; padding: 24px; z-index: 20; font-size: 16px; line-height: 1.5; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+</head>
+<body>
+
+<div id="start">
+  <h1>Харшийн сүлд модны наадам</h1>
+  <p>Урилгын картыг камераараа харуулна уу.<br>Таны найз танд мэндчилгээ хүргэх болно.</p>
+  <button id="go">Эхлүүлэх</button>
+</div>
+
+<div id="hint"></div>
+<div id="error"></div>
+
+<script type="module">
+  import { MindARThree } from "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js";
+  import * as THREE from "three";
+  import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+  // ==== Тохиргоо ====
+  const MESSAGE = "Дархан хотын ирээдүйн бяцхан эзэн минь, чамайг Харшийн сүлд модны наадамд хүрэлцэн ирэхийг урьж байна!";
+  const MASCOT_SCALE = 0.44;                // mascot-ийн өндөр (картын өргөнтэй харьцуулсан)
+  const MASCOT_POS = [0.36, -0.6575, 0.02];    // mascot картын хаана байрлах [x, y, z]
+  const WAVE_REPEATS = 3;                   // гар долгионлох тоо
+  // ==================
+
+  const hint = document.getElementById("hint");
+  const errorBox = document.getElementById("error");
+  const startBox = document.getElementById("start");
+
+  function showError(msg) { errorBox.textContent = msg; errorBox.style.display = "flex"; }
+
+  // Дуу: greeting.mp3 файл байвал түүнийг, байхгүй бол утасны хэлээр уншина
+  let voiceAudio = null;
+  function unlockAudio() {
+    voiceAudio = new Audio("greeting.mp3");
+    voiceAudio.preload = "auto";
+    voiceAudio.onerror = () => { voiceAudio = null; };
+    // iOS дээр дуу тоглуулахын тулд хэрэглэгчийн товчлолын дараа нэг удаа эхлүүлнэ
+    const p = voiceAudio.play();
+    if (p) p.then(() => voiceAudio.pause()).catch(() => {});
+    if ("speechSynthesis" in window) speechSynthesis.getVoices();
+  }
+  function playVoice() {
+    if (voiceAudio && voiceAudio.error === null && voiceAudio.readyState >= 2) {
+      voiceAudio.currentTime = 0;
+      voiceAudio.play().catch(speakFallback);
+    } else {
+      speakFallback();
+    }
+  }
+  function speakFallback() {
+    if (!("speechSynthesis" in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(MESSAGE);
+    u.lang = "mn-MN";
+    u.pitch = 1.8;   // бяцхан хүүхдийн хоолой шиг өндөр
+    u.rate = 0.95;
+    speechSynthesis.speak(u);
+  }
+
+  let mixer = null, action = null, mascot = null, greeted = false;
+  const clock = new THREE.Clock();
+
+  // Mascot-ийг урьдчилан ачаалах
+  const loader = new GLTFLoader();
+  const mascotReady = new Promise((resolve, reject) => {
+    loader.load("deer.glb", resolve, undefined, reject);
+  });
+
+  const mindarThree = new MindARThree({
+    container: document.body,
+    imageTargetSrc: "targets.mind",
+  });
+  const { renderer, scene, camera } = mindarThree;
+
+  scene.add(new THREE.AmbientLight(0xffffff, 1.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(0, 1, 2);
+  scene.add(sun);
+
+  const anchor = mindarThree.addAnchor(0);
+
+  mascotReady.then((gltf) => {
+    mascot = gltf.scene;
+
+    // Загварыг хэмжээнд нь оруулж, хөлөө тэг дээр байрлуулна
+    const box = new THREE.Box3().setFromObject(mascot);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    mascot.position.sub(new THREE.Vector3(center.x, box.min.y, center.z));
+    const wrapper = new THREE.Group();
+    wrapper.add(mascot);
+    wrapper.scale.setScalar(MASCOT_SCALE / size.y);
+    wrapper.position.set(...MASCOT_POS);
+    wrapper.visible = false;
+    anchor.group.add(wrapper);
+    mascot = wrapper;
+
+    mixer = new THREE.AnimationMixer(gltf.scene);
+    if (gltf.animations.length) {
+      action = mixer.clipAction(gltf.animations[0]);
+      action.setLoop(THREE.LoopRepeat, WAVE_REPEATS);
+      action.clampWhenFinished = true;
+    }
+  }).catch(() => showError("3D загвар ачаалсангүй. Файлуудаа нэг хавтсанд байршуулсан эсэхээ шалгана уу."));
+
+  anchor.onTargetFound = () => {
+    if (!mascot) return;
+    mascot.visible = true;
+    hint.textContent = "";
+    if (action) { action.reset().play(); }
+    if (!greeted) greeted = true;
+    playVoice();
+  };
+  anchor.onTargetLost = () => {
+    if (mascot) mascot.visible = false;
+    hint.textContent = "Урилгын картыг камераар дахин харуулна уу";
+  };
+
+  document.getElementById("go").addEventListener("click", async () => {
+    unlockAudio();
+    startBox.style.display = "none";
+    hint.textContent = "Урилгын картыг камераар харуулна уу";
+    try {
+      await mindarThree.start();
+    } catch (e) {
+      showError("Камер нээгдсэнгүй. Хөтчийн тохиргоонд камерын зөвшөөрөл өгнө үү. Холбоос нь HTTPS байх ёстой.");
+      return;
+    }
+    renderer.setAnimationLoop(() => {
+      const delta = clock.getDelta();
+      if (mixer) mixer.update(delta);
+      renderer.render(scene, camera);
+    });
+  });
+</script>
+</body>
+</html>
