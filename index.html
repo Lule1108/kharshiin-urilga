@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Харшийн сүлд модны наадам</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: system-ui, -apple-system, sans-serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, -apple-system, sans-serif; }
+  #ar { position: fixed; inset: 0; }
   #start { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
            background: linear-gradient(160deg, #8e1212, #2b0505); color: #fff; text-align: center; padding: 24px; z-index: 10; }
   #start h1 { font-size: 22px; margin: 0 0 10px; }
@@ -27,6 +28,8 @@
 </head>
 <body>
 
+<div id="ar"></div>
+
 <div id="start">
   <h1>Харшийн сүлд модны наадам</h1>
   <p>Урилгын картыг камераараа харуулна уу.<br>Таны найз танд мэндчилгээ хүргэх болно.</p>
@@ -43,9 +46,11 @@
 
   // ==== Тохиргоо ====
   const MESSAGE = "Дархан хотын ирээдүйн бяцхан эзэн минь, чамайг Харшийн сүлд модны наадамд хүрэлцэн ирэхийг урьж байна!";
-  const MASCOT_SCALE = 0.44;                // mascot-ийн өндөр (картын өргөнтэй харьцуулсан)
-  const MASCOT_POS = [0.36, -0.6575, 0.02];    // mascot картын хаана байрлах [x, y, z]
-  const WAVE_REPEATS = 3;                   // гар долгионлох тоо
+  const MASCOT_SCALE = 0.44;                 // mascot-ийн өндөр (картын өргөнтэй харьцуулсан)
+  const MASCOT_POS = [0.25, -0.1, 0.0];      // картан дээрх байрлал [x, y, z]; z=0 нь картын гадаргуу
+  const WAVE_REPEATS = 3;                    // гар долгионлох тоо
+  const SNOW_COUNT = 350;                    // цасны ширхгийн тоо
+  const JINGLE_VOLUME = 0.16;                // аяны дуу
   // ==================
 
   const hint = document.getElementById("hint");
@@ -54,17 +59,24 @@
 
   function showError(msg) { errorBox.textContent = msg; errorBox.style.display = "flex"; }
 
-  // Дуу: greeting.mp3 файл байвал түүнийг, байхгүй бол утасны хэлээр уншина
+  // ---------- Дуу ----------
   let voiceAudio = null;
+  let audioCtx = null;
+  let jingleOn = false;
+  let jingleTimer = null;
+
   function unlockAudio() {
     voiceAudio = new Audio("greeting.mp3");
     voiceAudio.preload = "auto";
     voiceAudio.onerror = () => { voiceAudio = null; };
-    // iOS дээр дуу тоглуулахын тулд хэрэглэгчийн товчлолын дараа нэг удаа эхлүүлнэ
     const p = voiceAudio.play();
     if (p) p.then(() => voiceAudio.pause()).catch(() => {});
     if ("speechSynthesis" in window) speechSynthesis.getVoices();
+
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) { audioCtx = new AC(); audioCtx.resume(); }
   }
+
   function playVoice() {
     if (voiceAudio && voiceAudio.error === null && voiceAudio.readyState >= 2) {
       voiceAudio.currentTime = 0;
@@ -73,27 +85,65 @@
       speakFallback();
     }
   }
+
   function speakFallback() {
     if (!("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(MESSAGE);
     u.lang = "mn-MN";
-    u.pitch = 1.8;   // бяцхан хүүхдийн хоолой шиг өндөр
+    u.pitch = 1.8;
     u.rate = 0.95;
     speechSynthesis.speak(u);
   }
 
-  let mixer = null, action = null, mascot = null, greeted = false;
-  const clock = new THREE.Clock();
+  // Шинэ жилийн аяыг (Jingle Bells, нийтийн эзэмшилтэй) хонх шиг дуугаар тоглуулна
+  const NOTE = { C: 261.63, D: 293.66, E: 329.63, F: 349.23, G: 392.0 };
+  const BEAT = 0.3; // секунд
+  const SEQ = [
+    ["E",1],["E",1],["E",2], ["E",1],["E",1],["E",2], ["E",1],["G",1],["C",1.5],["D",0.5],["E",3],
+    ["F",1],["F",1],["F",1],["F",0.5],["F",0.5], ["E",1],["E",1],["E",0.5],["E",0.5],
+    ["D",1],["D",1],["E",1],["D",2],["G",2]
+  ];
 
-  // Mascot-ийг урьдчилан ачаалах
-  const loader = new GLTFLoader();
-  const mascotReady = new Promise((resolve, reject) => {
-    loader.load("deer.glb", resolve, undefined, reject);
-  });
+  function bell(freq, start, dur, vol) {
+    [[1, vol], [2, vol * 0.25]].forEach(([mult, v]) => {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = "sine";
+      o.frequency.value = freq * mult;
+      g.gain.setValueAtTime(v, start);
+      g.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(start);
+      o.stop(start + dur + 0.05);
+    });
+  }
 
+  function playJingleOnce() {
+    if (!audioCtx || !jingleOn) return;
+    let t = audioCtx.currentTime + 0.05;
+    const t0 = t;
+    for (const [n, beats] of SEQ) {
+      bell(NOTE[n], t, beats * BEAT * 1.6, JINGLE_VOLUME);
+      t += beats * BEAT;
+    }
+    const total = t - t0;
+    jingleTimer = setTimeout(playJingleOnce, (total + 0.8) * 1000);
+  }
+
+  function startJingle() {
+    if (jingleOn) return;
+    jingleOn = true;
+    playJingleOnce();
+  }
+  function stopJingle() {
+    jingleOn = false;
+    clearTimeout(jingleTimer);
+  }
+
+  // ---------- 3D ----------
   const mindarThree = new MindARThree({
-    container: document.body,
+    container: document.getElementById("ar"),
     imageTargetSrc: "targets.mind",
   });
   const { renderer, scene, camera } = mindarThree;
@@ -104,44 +154,102 @@
   scene.add(sun);
 
   const anchor = mindarThree.addAnchor(0);
+  const clock = new THREE.Clock();
+  let mixer = null, action = null, mascot = null;
 
-  mascotReady.then((gltf) => {
-    mascot = gltf.scene;
+  // Цас: өнгөлөг, унадаг ширхгүүд
+  const dotCanvas = document.createElement("canvas");
+  dotCanvas.width = dotCanvas.height = 32;
+  const dctx = dotCanvas.getContext("2d");
+  const grad = dctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  grad.addColorStop(0, "rgba(255,255,255,1)");
+  grad.addColorStop(0.5, "rgba(255,255,255,0.8)");
+  grad.addColorStop(1, "rgba(255,255,255,0)");
+  dctx.fillStyle = grad;
+  dctx.fillRect(0, 0, 32, 32);
+  const dotTex = new THREE.CanvasTexture(dotCanvas);
 
-    // Загварыг хэмжээнд нь оруулж, хөлөө тэг дээр байрлуулна
-    const box = new THREE.Box3().setFromObject(mascot);
+  const SNOW_TOP = 1.4, SNOW_BOTTOM = -0.7;
+  const palette = [[1,1,1],[1,0.88,0.4],[1,0.55,0.65],[0.6,0.9,1],[0.7,1,0.6]];
+  const snowPos = new Float32Array(SNOW_COUNT * 3);
+  const snowCol = new Float32Array(SNOW_COUNT * 3);
+  const snowSpeed = new Float32Array(SNOW_COUNT);
+  for (let i = 0; i < SNOW_COUNT; i++) {
+    snowPos[i*3]   = (Math.random() - 0.5) * 2.2;
+    snowPos[i*3+1] = SNOW_BOTTOM + Math.random() * (SNOW_TOP - SNOW_BOTTOM);
+    snowPos[i*3+2] = (Math.random() - 0.5) * 0.8;
+    const c = palette[Math.floor(Math.random() * palette.length)];
+    snowCol.set(c, i*3);
+    snowSpeed[i] = 0.08 + Math.random() * 0.12;
+  }
+  const snowGeo = new THREE.BufferGeometry();
+  snowGeo.setAttribute("position", new THREE.BufferAttribute(snowPos, 3));
+  snowGeo.setAttribute("color", new THREE.BufferAttribute(snowCol, 3));
+  const snowMat = new THREE.PointsMaterial({
+    size: 0.045, map: dotTex, vertexColors: true, transparent: true,
+    opacity: 0.95, depthWrite: false, alphaTest: 0.01
+  });
+  const snow = new THREE.Points(snowGeo, snowMat);
+  anchor.group.add(snow);
+
+  function updateSnow(dt) {
+    for (let i = 0; i < SNOW_COUNT; i++) {
+      snowPos[i*3+1] -= snowSpeed[i] * dt;
+      snowPos[i*3]   += Math.sin(clock.elapsedTime * 1.3 + i) * 0.0008;
+      if (snowPos[i*3+1] < SNOW_BOTTOM) {
+        snowPos[i*3+1] = SNOW_TOP;
+        snowPos[i*3]   = (Math.random() - 0.5) * 2.2;
+      }
+    }
+    snowGeo.attributes.position.needsUpdate = true;
+  }
+
+  // Mascot-ийг урьдчилан ачаалах
+  new GLTFLoader().load("deer.glb", (gltf) => {
+    const holder = new THREE.Group();
+
+    const model = gltf.scene;
+    const box = new THREE.Box3().setFromObject(model);
     const size = box.getSize(new THREE.Vector3());
     const center = box.getCenter(new THREE.Vector3());
-    mascot.position.sub(new THREE.Vector3(center.x, box.min.y, center.z));
-    const wrapper = new THREE.Group();
-    wrapper.add(mascot);
-    wrapper.scale.setScalar(MASCOT_SCALE / size.y);
-    wrapper.position.set(...MASCOT_POS);
-    wrapper.visible = false;
-    anchor.group.add(wrapper);
-    mascot = wrapper;
+    model.position.sub(new THREE.Vector3(center.x, box.min.y, center.z));
 
-    mixer = new THREE.AnimationMixer(gltf.scene);
+    // Карт хэвтээ байхад mascot босож зогсох: загварын дээд тал (Y) → картын хэвтээ тэнхлэг (Z) рүү эргүүлнэ
+    const standing = new THREE.Group();
+    standing.add(model);
+    standing.rotation.x = Math.PI / 2;
+    holder.add(standing);
+
+    holder.scale.setScalar(MASCOT_SCALE / size.y);
+    holder.position.set(...MASCOT_POS);
+    holder.visible = false;
+    anchor.group.add(holder);
+    mascot = holder;
+
+    mixer = new THREE.AnimationMixer(model);
     if (gltf.animations.length) {
       action = mixer.clipAction(gltf.animations[0]);
       action.setLoop(THREE.LoopRepeat, WAVE_REPEATS);
       action.clampWhenFinished = true;
     }
-  }).catch(() => showError("3D загвар ачаалсангүй. Файлуудаа нэг хавтсанд байршуулсан эсэхээ шалгана уу."));
+  }, undefined, () => showError("3D загвар ачаалсангүй. Файлуудаа нэг хавтсанд байршуулсан эсэхээ шалгана уу."));
 
   anchor.onTargetFound = () => {
-    if (!mascot) return;
-    mascot.visible = true;
+    if (mascot) mascot.visible = true;
+    snow.visible = true;
     hint.textContent = "";
-    if (action) { action.reset().play(); }
-    if (!greeted) greeted = true;
+    if (action) action.reset().play();
     playVoice();
+    startJingle();
   };
   anchor.onTargetLost = () => {
     if (mascot) mascot.visible = false;
+    snow.visible = false;
+    stopJingle();
     hint.textContent = "Урилгын картыг камераар дахин харуулна уу";
   };
 
+  // ---------- Эхлүүлэх ----------
   document.getElementById("go").addEventListener("click", async () => {
     unlockAudio();
     startBox.style.display = "none";
@@ -155,6 +263,7 @@
     renderer.setAnimationLoop(() => {
       const delta = clock.getDelta();
       if (mixer) mixer.update(delta);
+      if (snow.visible) updateSnow(delta);
       renderer.render(scene, camera);
     });
   });
