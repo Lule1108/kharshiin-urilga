@@ -46,8 +46,8 @@
 
   // ==== Тохиргоо ====
   const MESSAGE = "Дархан хотын ирээдүйн бяцхан эзэн минь, чамайг Харшийн сүлд модны наадамд хүрэлцэн ирэхийг урьж байна!";
-  const MASCOT_SCALE = 0.44;                 // mascot-ийн өндөр (картын өргөнтэй харьцуулсан)
-  const MASCOT_POS = [0.25, -0.1, 0.0];      // картан дээрх байрлал [x, y, z]; z=0 нь картын гадаргуу
+  const MASCOT_SCALE = 0.95;                 // mascot-ийн өндөр (картын өргөнтэй харьцуулсан)
+  const MASCOT_POS = [0.0, -0.05, 0.0];      // картын төв дээрх байрлал [x, y, z]; z=0 нь картын гадаргуу
   const WAVE_REPEATS = 3;                    // гар долгионлох тоо
   const SNOW_COUNT = 350;                    // цасны ширхгийн тоо
   const JINGLE_VOLUME = 0.16;                // аяны дуу
@@ -145,6 +145,8 @@
   const mindarThree = new MindARThree({
     container: document.getElementById("ar"),
     imageTargetSrc: "targets.mind",
+    filterMinCF: 0.0005,   // бага байх тусам илүү тогтвортой (бага зэрэг хоцрогдоно)
+    filterBeta: 0.01,      // хөдөлгөөний хариу үйлдлийн тохиргоо
   });
   const { renderer, scene, camera } = mindarThree;
 
